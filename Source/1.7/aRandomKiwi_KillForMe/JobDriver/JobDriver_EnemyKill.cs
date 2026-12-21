@@ -183,21 +183,59 @@ namespace aRandomKiwi.KFM
 
             if (hasRanged)
             {
-                this.EndOnDespawnedOrNull(TargetIndex.A, JobCondition.Succeeded);
-                yield return Toils_Combat.TrySetJobToUseAttackVerb(TargetIndex.A);
+                Verb rangedVerb = null;
+                if (!Settings.ignoredRangedAttack.Contains(pawn.def.defName) && (localAllowRangedAttack || Settings.allowRangedAttack))
+                {
+                    if (pawn.equipment != null && pawn.equipment.Primary != null && pawn.equipment.Primary.def.IsRangedWeapon)
+                    {
+                        rangedVerb = pawn.equipment.PrimaryEq.PrimaryVerb;
+                    }
+                    else
+                    {
+                        rangedVerb = Utils.getRemoteVerbAttack(pawn);
+                    }
+                }
 
-                Toil doNothing = new Toil();
-                Toil gotoCastPos = Toils_Combat
-                    .GotoCastPosition(TargetIndex.A, TargetIndex.None, false, 0.95f)
-                    .JumpIf(() => Find.TickManager.TicksGame % 250 == 0, doNothing);
+                Log.Message("[KFM] RangedVerb=" + (rangedVerb != null ? rangedVerb.ToString() : "NULL"));
+                if (rangedVerb != null)
+                {
+                    this.EndOnDespawnedOrNull(TargetIndex.A, JobCondition.Succeeded);
 
-                yield return gotoCastPos;
-                yield return doNothing;
-                yield return Toils_Jump.JumpIfTargetNotHittable(TargetIndex.A, gotoCastPos);
-                yield return Toils_Combat
-                    .CastVerb(TargetIndex.A, true)
-                    .FailOn(OnFailAttack)
-                    .JumpIf(() => !Settings.isAttackUntilDeathEnabled(pawn) && TargetPawn != null && TargetPawn.Downed, nothing);
+                    yield return Toils_General.DoAtomic(delegate
+                    {
+                        this.job.verbToUse = rangedVerb;
+                    });
+
+                    Toil doNothing = new Toil();
+                    Toil gotoCastPos = Toils_Combat
+                        .GotoCastPosition(TargetIndex.A, TargetIndex.None, false, 0.85f)
+                        .JumpIf(() => Find.TickManager.TicksGame % 120 == 0, doNothing);
+
+                    yield return gotoCastPos;
+                    yield return doNothing;
+
+                    Toil jumpIfCannotHit = Toils_Jump.JumpIfTargetNotHittable(TargetIndex.A, gotoCastPos);
+                    yield return jumpIfCannotHit;
+
+                    // On réassigne verbToUse juste avant chaque tir au cas où le toil précédent l'aurait réinitialisé
+                    yield return Toils_General.DoAtomic(delegate
+                    {
+                        this.job.verbToUse = rangedVerb;
+                    });
+
+                    yield return Toils_Combat
+                        .CastVerb(TargetIndex.A, false) // false = autorise le tir même si la cible bouge légèrement
+                        .FailOn(OnFailAttack)
+                        .JumpIf(() => !Settings.isAttackUntilDeathEnabled(pawn) && TargetPawn != null && TargetPawn.Downed, nothing);
+
+                    yield return Toils_Jump.Jump(jumpIfCannotHit);
+                }
+                else
+                {
+                    yield return Toils_Combat
+                        .FollowAndMeleeAttack(TargetIndex.A, hitAction)
+                        .FailOn(OnFailAttack);
+                }
             }
             else
             {

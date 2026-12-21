@@ -17,14 +17,83 @@ namespace aRandomKiwi.KFM
              killingTrainingDef = DefDatabase<TrainableDef>.GetNamed(killingTraining, true);
         }
 
+        public static Verb getRemoteVerbAttack(Pawn pawn)
+        {
+            if (pawn == null)
+                return null;
+            Log.Message("=====>" + pawn.LabelCap);
+            // Verbes natifs du pion (race / tools / verbs XML)
+            if (pawn.verbTracker != null)
+            {
+                List<Verb> verbs = pawn.verbTracker.AllVerbs;
+                for (int i = 0; i < verbs.Count; i++)
+                {
+                    Verb v = verbs[i];
+                    if (v != null && v.verbProps != null && !v.verbProps.IsMeleeAttack && v.verbProps.range > 1.5f)
+                        return v;
+                }
+            }
+
+            // Verbes portés par les ThingComps du pion (CompEquippable, AnimalBehaviours / VEF)
+            if (pawn.AllComps != null)
+            {
+                for (int i = 0; i < pawn.AllComps.Count; i++)
+                {
+                    IVerbOwner verbOwner = pawn.AllComps[i] as IVerbOwner;
+                    if (verbOwner != null && verbOwner.VerbTracker != null)
+                    {
+                        List<Verb> cVerbs = verbOwner.VerbTracker.AllVerbs;
+                        for (int j = 0; j < cVerbs.Count; j++)
+                        {
+                            Verb v = cVerbs[j];
+                            if (v != null && v.verbProps != null && !v.verbProps.IsMeleeAttack && v.verbProps.range > 1.5f)
+                                return v;
+                        }
+                    }
+                }
+            }
+
+            // Verbes portés par les Hediffs (HediffComp_VerbGiver)
+            if (pawn.health != null && pawn.health.hediffSet != null)
+            {
+                List<Hediff> hediffs = pawn.health.hediffSet.hediffs;
+                for (int i = 0; i < hediffs.Count; i++)
+                {
+                    HediffComp_VerbGiver vg = hediffs[i].TryGetComp<HediffComp_VerbGiver>();
+                    if (vg != null && vg.verbTracker != null)
+                    {
+                        List<Verb> hVerbs = vg.verbTracker.AllVerbs;
+                        for (int j = 0; j < hVerbs.Count; j++)
+                        {
+                            Verb v = hVerbs[j];
+                            if (v != null && v.verbProps != null && !v.verbProps.IsMeleeAttack && v.verbProps.range > 1.5f)
+                                return v;
+                        }
+                    }
+                }
+            }
+
+            // Support des créatures Vanilla Expanded Framework / Alpha Animals (CompRangedGizmoGiver)
+            if (pawn.abilities != null && pawn.abilities.abilities != null)
+            {
+                List<Ability> abilities = pawn.abilities.abilities;
+                for (int i = 0; i < abilities.Count; i++)
+                {
+                    Ability ab = abilities[i];
+                    if (ab != null && ab.verb != null && ab.verb.verbProps != null
+                        && !ab.verb.verbProps.IsMeleeAttack && ab.verb.verbProps.range > 1.5f)
+                    {
+                        return ab.verb;
+                    }
+                }
+            }
+
+            return null;
+        }
+
         public static bool hasRemoteVerbAttack(IEnumerable<Verb> verbs, Pawn pawn)
         {
-            foreach (var v in verbs)
-            {
-                if (v != null && v.verbProps != null && v.verbProps.LaunchesProjectile && v.IsStillUsableBy(pawn))
-                    return true;
-            }
-            return false;
+            return getRemoteVerbAttack(pawn) != null;
         }
 
 
