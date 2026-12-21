@@ -196,7 +196,6 @@ namespace aRandomKiwi.KFM
                     }
                 }
 
-                Log.Message("[KFM] RangedVerb=" + (rangedVerb != null ? rangedVerb.ToString() : "NULL"));
                 if (rangedVerb != null)
                 {
                     this.EndOnDespawnedOrNull(TargetIndex.A, JobCondition.Succeeded);
