@@ -1,7 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Linq;
 using UnityEngine;
 using Verse;
 using RimWorld;
@@ -10,13 +8,9 @@ namespace aRandomKiwi.KFM
 {
     public class Designator_Kill : Designator
     {
-        private List<Thing> justDesignated = new List<Thing>();
         protected override DesignationDef Designation
         {
-            get
-            {
-                return DefDatabase<DesignationDef>.GetNamed(Utils.killDesignation);
-            }
+            get { return Utils.killDesignationDef; }
         }
 
         public Designator_Kill()
@@ -33,34 +27,44 @@ namespace aRandomKiwi.KFM
 
         public override AcceptanceReport CanDesignateCell(IntVec3 c)
         {
-            if (!c.InBounds(base.Map))
+            Map map = base.Map;
+            if (map == null || !c.InBounds(map) || c.Fogged(map))
             {
                 return false;
             }
-            if (!this.KillablesInCell(c).Any<Thing>())
+
+            List<Thing> thingList = c.GetThingList(map);
+            for (int i = 0; i < thingList.Count; i++)
             {
-                return "KFM_DesignatorKillNeedSelectKillable".Translate();
+                if (this.CanDesignateThing(thingList[i]).Accepted)
+                {
+                    return true;
+                }
             }
-            return true;
-        }
 
-        protected override bool RemoveAllDesignationsAffects(LocalTargetInfo target)
-        {
-            return base.RemoveAllDesignationsAffects(target);
+            return "KFM_DesignatorKillNeedSelectKillable".Translate();
         }
-
 
         public override void DesignateSingleCell(IntVec3 loc)
         {
-            foreach (Thing current in this.KillablesInCell(loc))
+            Map map = base.Map;
+            if (map == null || loc.Fogged(map))
+                return;
+
+            List<Thing> thingList = loc.GetThingList(map);
+            for (int i = 0; i < thingList.Count; i++)
             {
-                this.DesignateThing(current);
+                Thing t = thingList[i];
+                if (this.CanDesignateThing(t).Accepted)
+                {
+                    this.DesignateThing(t);
+                }
             }
         }
 
         public override AcceptanceReport CanDesignateThing(Thing t)
         {
-            if ( Utils.isValidEnemy(t) && base.Map.designationManager.DesignationOn(t, this.Designation) == null)
+            if (t != null && Utils.isValidEnemy(t) && base.Map.designationManager.DesignationOn(t, this.Designation) == null)
             {
                 return true;
             }
@@ -71,39 +75,14 @@ namespace aRandomKiwi.KFM
         {
             base.Map.designationManager.RemoveAllDesignationsOn(t, false);
             base.Map.designationManager.AddDesignation(new Designation(t, this.Designation));
-            this.justDesignated.Add(t);
         }
 
         protected override void FinalizeDesignationSucceeded()
         {
             base.FinalizeDesignationSucceeded();
-            //We force the call of the next checkEnemy
-            Utils.GCKFM.forceNextCheckEnemy = true;
-
-            /*foreach (PawnKindDef kind in (from p in this.justDesignated
-                                          select p.kindDef).Distinct<PawnKindDef>())
-                                          
+            if (Utils.GCKFM != null)
             {
-                this.ShowDesignationWarnings(this.justDesignated.First((Pawn x) => x.kindDef == kind));
-            }
-            this.justDesignated.Clear();*/
-        }
-
-
-
-        [DebuggerHidden]
-        private IEnumerable<Thing> KillablesInCell(IntVec3 c)
-        {
-            if (!c.Fogged(base.Map))
-            {
-                List<Thing> thingList = c.GetThingList(base.Map);
-                for (int i = 0; i < thingList.Count; i++)
-                {
-                    if (this.CanDesignateThing(thingList[i]).Accepted)
-                    {
-                        yield return thingList[i];
-                    }
-                }
+                Utils.GCKFM.forceNextCheckEnemy = true;
             }
         }
     }

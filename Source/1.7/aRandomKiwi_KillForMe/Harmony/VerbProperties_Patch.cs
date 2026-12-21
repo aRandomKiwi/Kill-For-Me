@@ -1,10 +1,6 @@
 ﻿using Verse;
-using Verse.AI;
-using Verse.AI.Group;
 using HarmonyLib;
 using RimWorld;
-using System.Reflection;
-using System.Reflection.Emit;
 using System;
 
 namespace aRandomKiwi.KFM
@@ -15,16 +11,18 @@ namespace aRandomKiwi.KFM
         public class AdjustedMeleeDamageAmount
         {
             [HarmonyPostfix]
-            public static void Listener(VerbProperties __instance, ref float __result, Tool tool, Pawn attacker, Thing equipment, HediffComp_VerbGiver hediffCompSource)
+            public static void Listener(ref float __result, Pawn attacker)
             {
-                Comp_Killing ck = Utils.getCachedCKilling(attacker);
+                if (attacker == null || attacker.Map == null || !attacker.RaceProps.Animal)
+                    return;
 
-                //Bonus application only if unit affected during attack
-                if (ck != null && ck.KFM_affected)
+                Comp_Killing ck = Utils.getCachedCKilling(attacker);
+                if (ck != null && ck.KFM_affected && Utils.GCKFM != null)
                 {
                     float bonus = Utils.GCKFM.getPackAttackBonus(attacker.Map, ck.KFM_PID, attacker);
-                    if (bonus != 0f) {
-                        __result = __result * (1 + bonus);
+                    if (bonus != 0f)
+                    {
+                        __result *= (1f + bonus);
                     }
                 }
             }

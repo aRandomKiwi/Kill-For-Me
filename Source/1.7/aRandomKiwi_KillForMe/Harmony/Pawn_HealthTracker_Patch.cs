@@ -14,37 +14,32 @@ namespace aRandomKiwi.KFM
             [HarmonyPostfix]
             public static void Listener(Pawn_HealthTracker __instance, DamageInfo? dinfo, Hediff hediff)
             {
-                if (dinfo != null && dinfo.Value.Instigator != null && !Settings.isAttackUntilDeathEnabled((Pawn)dinfo.Value.Instigator))
+                if (dinfo == null || dinfo.Value.Instigator == null)
+                    return;
+
+                // Cast sécurisé : évite le crash InvalidCastException quand un piège ou une tourelle met un pion à terre
+                Pawn pawnDowner = dinfo.Value.Instigator as Pawn;
+                if (pawnDowner == null || pawnDowner.Map == null)
+                    return;
+
+                if (Settings.isAttackUntilDeathEnabled(pawnDowner))
+                    return;
+
+                Comp_Killing ck = Utils.getCachedCKilling(pawnDowner);
+                if (ck != null && ck.KFM_affected && Utils.hasLearnedKilling(pawnDowner))
                 {
-                    //If the downed entity is affected as an enemy, a potential infinite affecation is prevented in the event of a bug
+                    Map map = pawnDowner.Map;
+                    string PMID = Utils.GCKFM.getPackMapID(map, ck.KFM_PID);
 
-                    Thing downer = dinfo.Value.Instigator;
-                    Pawn pawnDowner = null;
-                    Comp_Killing ck = null;
-                    if (downer is Pawn)
+                    if (Settings.allowPackAttackBonus)
                     {
-                        pawnDowner = (Pawn)downer;
-                        ck = Utils.getCachedCKilling(pawnDowner);
+                        Utils.GCKFM.packIncAttackBonus(PMID);
                     }
 
-                    //If the downer is a member of a pack and is affected AND settings in whose attack untail death mode bonus incrementation pack attack point
-                    if (pawnDowner != null && Utils.hasLearnedKilling(pawnDowner) && ck != null && ck.KFM_affected)
-                    {
-                        //If bonus attack point allowed
-                        if (Settings.allowPackAttackBonus)
-                        {
-                            //Log.Message("PAWN DOWNED BY " + dinfo.Value.Instigator.LabelCap);
-                            Utils.GCKFM.packIncAttackBonus(Utils.GCKFM.getPackMapID(downer.Map, ck.KFM_PID));
-                        }
-                        //We force the stop of the job of the members of the pack here to avoid unnecessary reflux of integration / exit of available members of the pack (Bug of animals going and leaving after enemy death)
-                        string PMID = Utils.GCKFM.getPackMapID(pawnDowner.Map, ck.KFM_PID);
-                        Utils.GCKFM.cancelCurrentPack(pawnDowner.Map, ck.KFM_PID);
-                        Utils.GCKFM.resetAffectedEnemy(PMID, pawnDowner.Map);
-                        Utils.GCKFM.removeForcedAffectedEnemy(PMID);
-
-                        //We force the next enemy check to avoid latency in the next target to be eliminated by the pack (if applicable)
-                        Utils.GCKFM.forceNextCheckEnemy = true;
-                    }
+                    Utils.GCKFM.cancelCurrentPack(map, ck.KFM_PID);
+                    Utils.GCKFM.resetAffectedEnemy(PMID, map);
+                    Utils.GCKFM.removeForcedAffectedEnemy(PMID);
+                    Utils.GCKFM.forceNextCheckEnemy = true;
                 }
             }
         }

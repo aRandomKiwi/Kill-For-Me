@@ -185,6 +185,27 @@ namespace aRandomKiwi.KFM
                         purgeMapReference(entry.Key);
                     }
                 }
+
+                foreach (var entry in rallyPoint.ToList())
+                {
+                    if (Find.Maps.Where(x => x.GetUniqueLoadID() == entry.Key).Count() == 0)
+                    {
+                        purgeMapReference(entry.Key);
+                    }
+                }
+
+                mapsWithRallyPoint.Clear();
+                foreach (var entry in rallyPoint)
+                {
+                    if (entry.Value.x >= 0)
+                    {
+                        Map map = Utils.getMapFromMUID(entry.Key);
+                        if (map != null)
+                        {
+                            mapsWithRallyPoint.Add(map.uniqueID);
+                        }
+                    }
+                }
             }
         }
 
@@ -276,6 +297,13 @@ namespace aRandomKiwi.KFM
             var toDel9 = packGroupModeGT.Where(x => getMIDFromPMID(x.Key) == MID).ToArray();
             foreach (var item in toDel9)
                 packGroupModeGT.Remove(item.Key);
+
+            Map map = Utils.getMapFromMUID(MID);
+            if (map != null)
+            {
+                mapsWithRallyPoint.Remove(map.uniqueID);
+            }
+            var toDel10 = rallyPoint.Where(x => x.Key == MID).ToArray();
         }
 
         /*
@@ -359,6 +387,12 @@ namespace aRandomKiwi.KFM
                 return true;
         }
 
+        public bool hasRallyPoint(int mapUniqueID)
+        {
+            return mapsWithRallyPoint.Contains(mapUniqueID);
+        }
+
+
         public IntVec3 getRallyPoint(string MID)
         {
             if (!rallyPoint.ContainsKey(MID))
@@ -371,6 +405,14 @@ namespace aRandomKiwi.KFM
         public void setRallyPoint(string MID, IntVec3 point)
         {
             rallyPoint[MID] = point;
+            Map map = Utils.getMapFromMUID(MID);
+            if (map != null)
+            {
+                if (point.x >= 0)
+                    mapsWithRallyPoint.Add(map.uniqueID);
+                else
+                    mapsWithRallyPoint.Remove(map.uniqueID);
+            }
         }
 
         public int getLastAffectedEndedGT(Map map, string PID)
@@ -416,22 +458,24 @@ namespace aRandomKiwi.KFM
          */
         public void decAffectedMember(Map map, string PID, int JID)
         {
-            //Log.Message("==>DEC d'une unitée de pack=" + PID+" JID="+JID);
             string PMID = getPackMapID(map, PID);
-            if (packNbAffected.ContainsKey(PMID)) {
-                //Check if packNbAffected contains the job ID
-                for ( int i = packNbAffected[PMID].Count -1; i >= 0;i--)
+            List<int> jobList;
+            if (packNbAffected.TryGetValue(PMID, out jobList))
+            {
+                for (int i = jobList.Count - 1; i >= 0; i--)
                 {
-                    if (packNbAffected[PMID][i] == JID)
+                    if (jobList[i] == JID)
                     {
-                        packNbAffected[PMID].Remove(packNbAffected[PMID][i]);
-                        //If for the given pack more affected members ==> delete entry to avoid empty entries that could bug the parser in ExposeData
-                        if (packNbAffected.Count == 0)
-                            packNbAffected.Remove(PMID);
+                        jobList.RemoveAt(i);
                     }
                 }
-                //Log.Message("==>New packNbAffected == "+ packNbAffected[PMID].Count);
-                //f == 0 then we reset the target for the pack ==> end of the task of killing the target
+
+                // Correction : on vérifie la liste du PMID concerné, pas le dictionnaire global
+                if (jobList.Count == 0)
+                {
+                    packNbAffected.Remove(PMID);
+                }
+
                 resetAffectedEnemy(PMID, map);
             }
         }
@@ -951,22 +995,67 @@ namespace aRandomKiwi.KFM
          */
         public bool canPackMembersReach(Map map, string PID, IntVec3 pos)
         {
-            if (!packs.ContainsKey(PID))
+            if (map == null || string.IsNullOrEmpty(PID) || !pos.IsValid || !pos.InBounds(map))
                 return false;
-            bool ret = false;
-            LocalTargetInfo target = new LocalTargetInfo(pos);
-            List<Pawn> members = packs[PID];
 
-            foreach (var member in members)
+            List<Pawn> members;
+            if (!packs.TryGetValue(PID, out members) || members.Count == 0)
+                return false;
+
+            Pawn representative = null;
+
+            // 1. Chercher en priorité le roi de la meute comme éclaireur représentatif
+            for (int i = 0; i < members.Count; i++)
             {
-                if(member != null && member.Map == map && member.CanReach(target, PathEndMode.Touch, Danger.Deadly))
+                Pawn m = members[i];
+                if (m != null && m.Spawned && m.Map == map && m.Faction == Faction.OfPlayer)
                 {
-                    ret = true;
-                    break;
+                    Comp_Killing ck = Utils.getCachedCKilling(m);
+                    if (ck != null && isValidPackMember(m, ck))
+                    {
+                        if (ck.KFM_isKing)
+                        {
+                            representative = m;
+                            break;
+                        }
+                        if (representative == null)
+                        {
+                            representative = m;
+                        }
+                    }
                 }
-
             }
-            return ret;
+
+            if (representative == null)
+                return false;
+
+            // 2. Un seul appel coûteux à CanReach pour toute la meute
+            if (representative.CanReach(pos, PathEndMode.Touch, Danger.Deadly))
+                return true;
+
+            // 3. Repli : si le représentant principal est bloqué (ex: enfermé), on vérifie si un autre membre
+            // situé dans un district différent (autre pièce/enclos) peut atteindre la cible
+            District repDistrict = representative.GetDistrict();
+            for (int i = 0; i < members.Count; i++)
+            {
+                Pawn m = members[i];
+                if (m == representative || m == null || !m.Spawned || m.Map != map || m.Faction != Faction.OfPlayer)
+                    continue;
+
+                if (m.GetDistrict() == repDistrict)
+                    continue; // Même zone fermée que le représentant : inutile de recalculer un chemin
+
+                Comp_Killing ck = Utils.getCachedCKilling(m);
+                if (ck != null && isValidPackMember(m, ck))
+                {
+                    if (m.CanReach(pos, PathEndMode.Touch, Danger.Deadly))
+                        return true;
+
+                    repDistrict = m.GetDistrict();
+                }
+            }
+
+            return false;
         }
 
 
@@ -1642,235 +1731,259 @@ namespace aRandomKiwi.KFM
          */
         private void checkEnemies()
         {
-            Comp_Killing ck;
-
             foreach (var map in Find.Maps)
             {
-                //If no rallyPoint we ignore the map
-                if (getRallyPoint(map.GetUniqueLoadID()).x == -1)
+                string MID = map.GetUniqueLoadID();
+
+                // Si aucun point de ralliement sur cette carte, on ignore
+                if (getRallyPoint(MID).x == -1)
                     continue;
 
-                //Threat on the map check activation of animal packs
-                if (activeThreatOrDesignatedEnemies(map))
+                if (!activeThreatOrDesignatedEnemies(map))
+                    continue;
+
+                checkThreatNearRallyPoint(map);
+
+                // Intégration des membres libres dans les meutes déjà mobilisées
+                foreach (var cpack in packs)
                 {
-                    //Log.Message("Threat or enemies designated on the map detected !!!");
-
-                    //Check threat near the rally point, if necessary cancellation of packs being created and recreated to attack target directly
-                    checkThreatNearRallyPoint(map);
-
-
-                    //Integration of free members
-                    foreach (var cpack in packs)
+                    List<Pawn> members = cpack.Value;
+                    for (int i = members.Count - 1; i >= 0; i--)
                     {
-                        for (int i = cpack.Value.Count - 1; i >= 0; i--)
+                        Pawn member = members[i];
+                        if (member != null && member.Spawned && member.Map == map && member.Faction == Faction.OfPlayer)
                         {
-                            Pawn member = cpack.Value[i];
-                            ck = Utils.getCachedCKilling(member);
-
-                            if (member != null && member.Faction == Faction.OfPlayer && ck != null && !ck.KFM_affected)
+                            Comp_Killing ck = Utils.getCachedCKilling(member);
+                            if (ck != null && !ck.KFM_affected)
                             {
-                                //Integration into mobilized packs of free elements (retreating animals, treated and operational animals)
-                                if (member.Spawned && member.Map != null)
-                                    integrateFreeMember(member, ck);
+                                integrateFreeMember(member, ck);
                             }
-                        }
-                    }
-
-                    List<Thing> targets = new List<Thing>();
-
-                    //Check naturally hostile enemies
-                    foreach (IAttackTarget target in map.attackTargetsCache.TargetsHostileToColony)
-                    {
-                        targets.Add(target.Thing);
-                        //Log.Message("==>Threat identified : " + target.Thing.LabelCap);
-                        //processEnemy(map, target.Thing);
-                    }
-
-                    //Check downed enemies
-                    foreach (var target in map.mapPawns.SpawnedDownedPawns)
-                    {
-                        if (target.HostileTo(Faction.OfPlayer))
-                            targets.Add(target);
-                    }
-
-                    //Check designated enemies
-                    foreach (var des in map.designationManager.SpawnedDesignationsOfDef(Utils.killDesignationDef))
-                    {
-                        if(!targets.Contains(des.target.Thing))
-                            targets.Add(des.target.Thing);
-                        //Log.Message("==>Designated threat identified : " + des.target.Thing.LabelCap);
-                        //processEnemy(map, des.target.Thing);
-                    }
-
-                    //Check des forced ennemy attribution s'ils n'ont pas été traité ci-dessus
-                    foreach (var enemy in packForcedAffectionEnemy.ToList())
-                    {
-                        if (!targets.Contains(enemy.Value))
-                            targets.Add(enemy.Value);
-                        //processEnemy(map, enemy.Value);
-                    }
-
-                    //Calculation of the average positions of the packs in force
-                    Dictionary<string, IntVec3> packsCoordinates = new Dictionary<string, IntVec3>();
-                    foreach (var cpack in packs)
-                    {
-                        List<Pawn> members = cpack.Value;
-                        if (members.Count == 0)
-                            continue;
-
-                        //We calculate the coordinate mean of the group
-                        List<IntVec3> coordinates = new List<IntVec3>();
-                        foreach (var m in members)
-                        {
-                            if (m != null && isValidPackMember(m, Utils.getCachedCKilling(m)))
-                            {
-                                coordinates.Add(m.Position);
-                            }
-                        }
-                        packsCoordinates[cpack.Key] = Utils.GetMeanVector(coordinates);
-                    }
-
-                    //Map of assignments during the pass
-                    foreach (var cp in packs)
-                    {
-                        checkEnemiesCurrentAffected[cp.Key] = null;
-                    }
-
-
-                    //Closest Enemy Pack Analysis
-                    foreach (var cpack in packs)
-                    {
-                        List<Pawn> members = cpack.Value;
-                        string PMID = getPackMapID(map, cpack.Key);
-
-                        if (packOrderSource.ContainsKey(PMID) && packOrderSource[PMID] == 1)
-                        {
-                            if (packForcedAffectionEnemy.ContainsKey(PMID))
-                            {
-                                processEnemy(map, packForcedAffectionEnemy[PMID]);
-                            }
-                            else
-                                continue;
-                        }
-
-                        //If there are no OR pack members on a map already assigned AND (not in closest rde recheck menance mode OR if target defined by Human Operator) we move on to the next pack
-                        if (members.Count == 0 
-                            || isPackInGroupMode(map, cpack.Key) 
-                            || (packAffectedEnemy.ContainsKey(PMID) && (!packsCanReCheckNearestTarget || (packOrderSource.ContainsKey(PMID) && packOrderSource[PMID] == 1))))
-                            continue;
-
-                        //We calculate the coordinate mean of the group
-                        /*List<IntVec3> coordinates = new List<IntVec3>();
-                        foreach(var m in members)
-                        {
-                            if (isValidPackMember(m, m.TryGetComp<Comp_Killing>()))
-                            {
-                                coordinates.Add(m.Position);
-                            }
-                        }
-                        IntVec3 averagePos = Utils.GetMeanVector(coordinates);*/
-                        float dist = -1;
-                        Thing selEnemy = null;
-                        string selPID = null;
-                        foreach(var t in targets)
-                        {
-                            if (checkEnemiesCurrentAffected.ContainsValue(t))
-                                continue;
-
-                            //Check if enemy assigned to a pack, if applicable check if priority assignment (1) if yes order cancellation
-                            if (packAffectedEnemy.ContainsValue(t))
-                            {
-                                var key = packAffectedEnemy.FirstOrDefault(x => x.Value == t).Key;
-                                if (key != null)
-                                {
-                                    if (packOrderSource.ContainsKey(key) && packOrderSource[key] == 1)
-                                        continue;
-                                }
-                            }
-                            /*if(getPackForcedAffectionEnemy(PMID) == t && (packOrderSource.ContainsKey(PMID) && packOrderSource[PMID] == 1))
-                            {
-                                selEnemy = t;
-                                break;
-                            }*/
-                            if (!Utils.isValidEnemy(t, cpack.Key) 
-                                || (Settings.isSupModeEnabled(cpack.Key) && (map.designationManager.DesignationOn(t) == null || map.designationManager.DesignationOn(t).def.defName != Utils.killDesignation))
-                                || (Settings.ignoredTargets.Contains(t.def.defName)) 
-                                || !Utils.GCKFM.canPackMembersReach(map, cpack.Key, t.Position))
-                                continue;
-
-                            string nearestPack = null;
-                            float cdist = t.Position.DistanceTo(packsCoordinates[cpack.Key]);
-
-                            //Deduction of the pack closest to the enemy
-                            float dist2 = -1;
-                            float cdist2;
-                            foreach(var el in packsCoordinates)
-                            {
-                                if (!Utils.isValidEnemy(t, el.Key))
-                                    continue;
-
-                                string CPMID = getPackMapID(map, el.Key);
-                                List<Pawn> cpMembers = packs[el.Key];
-
-                                if (checkEnemiesCurrentAffected.ContainsKey(el.Key) && checkEnemiesCurrentAffected[el.Key] != null)
-                                    continue;
-
-                                //Distance calculation of the current pack
-                                cdist2 = t.Position.DistanceTo(packsCoordinates[el.Key]);
-                                //Pack must be unassigned and not in grouping mode and 
-                                if ((dist2 == -1 || dist2 > cdist2) 
-                                    && (!packOrderSource.ContainsKey(CPMID) || packOrderSource[CPMID] != 1) 
-                                    && (!(cpMembers.Count == 0
-                                            || isPackInGroupMode(map, el.Key)
-                                            || (Settings.isManualModeEnabled(el.Key) && getPackForcedAffectionEnemy(CPMID) != t) // if in manual mode not assigned to the current target
-                                            || (!Settings.isManualModeEnabled(el.Key) && packForcedAffectionEnemy.ContainsValue(t)) // if the target is already reserved
-                                            || (packAffectedEnemy.ContainsKey(CPMID) && (!packsCanReCheckNearestTarget || (packOrderSource.ContainsKey(CPMID) && packOrderSource[CPMID] == 1))))))
-                                {
-                                    dist2 = cdist2;
-                                    nearestPack = el.Key;
-                                }
-                            }
-
-                            //IF pack in progress closest and enemies closer than the previous one analyzed
-                            if ( ((dist == -1 || dist > cdist) ) && nearestPack != null)//&& (!packAffectedEnemy.ContainsValue(t) || (packAffectedEnemy.ContainsKey(PMID) && packAffectedEnemy[PMID] == t))))
-                            {
-                                dist = cdist;
-                                selEnemy = t;
-                                selPID = nearestPack;
-                            }
-                        }
-
-                        if (selEnemy != null)
-                        {
-                            //Obtaining affected pack, if applicable
-                            if (packAffectedEnemy.ContainsValue(selEnemy))
-                            {
-                                var key = packAffectedEnemy.FirstOrDefault(x => x.Value == selEnemy).Key;
-                                if (key != null)
-                                {
-                                    string MID = getMIDFromPMID(key);
-                                    string PID = getPIDFromPMID(key);
-
-                                    //If the pack to which the enemy is currently assigned is different from the pack to which the enemies must be assigned
-                                    if (PID != selPID)
-                                    {
-                                        //Stop the current assignment of a pack to the enemy
-                                        cancelCurrentPack(Utils.getMapFromMUID(MID), PID);
-                                    }
-                                }
-                            }
-                            //Log.Message("Manually affected pack " + selPID + " on " + selEnemy.LabelCap);
-                            checkEnemiesCurrentAffected[selPID] = selEnemy;
-                            //Log.Message(selPID + " need target " + selEnemy.LabelCap);
-                            //Launch of the pack to assault the enemies
-
-
-                            manualAllocatePack(selPID, selEnemy, false, 0);
-                            processEnemy(map, selEnemy);
                         }
                     }
                 }
+
+                // Collecte des cibles sans doublons via HashSet (O(1) au lieu de List.Contains O(N))
+                tmpTargets.Clear();
+                tmpTargetsSet.Clear();
+
+                foreach (IAttackTarget target in map.attackTargetsCache.TargetsHostileToColony)
+                {
+                    Thing t = target.Thing;
+                    if (t != null && tmpTargetsSet.Add(t))
+                        tmpTargets.Add(t);
+                }
+
+                var downedPawns = map.mapPawns.SpawnedDownedPawns;
+                for (int i = 0; i < downedPawns.Count; i++)
+                {
+                    Pawn downed = downedPawns[i];
+                    if (downed != null && downed.HostileTo(Faction.OfPlayer) && tmpTargetsSet.Add(downed))
+                        tmpTargets.Add(downed);
+                }
+
+                foreach (var des in map.designationManager.SpawnedDesignationsOfDef(Utils.killDesignationDef))
+                {
+                    Thing t = des.target.Thing;
+                    if (t != null && tmpTargetsSet.Add(t))
+                        tmpTargets.Add(t);
+                }
+
+                foreach (var kvp in packForcedAffectionEnemy)
+                {
+                    Thing t = kvp.Value;
+                    if (t != null && t.Map == map && tmpTargetsSet.Add(t))
+                        tmpTargets.Add(t);
+                }
+
+                if (tmpTargets.Count == 0)
+                    continue;
+
+                // Calcul en une seule passe du centre de gravité de chaque meute disponible sur cette carte
+                tmpPacksCoordinates.Clear();
+                foreach (var cpack in packs)
+                {
+                    string PID = cpack.Key;
+                    List<Pawn> members = cpack.Value;
+                    if (members.Count == 0)
+                        continue;
+
+                    string PMID = MID + "-" + PID;
+                    int orderSource;
+                    bool hasOrderSource = packOrderSource.TryGetValue(PMID, out orderSource);
+
+                    // Traitement prioritaire des ordres manuels (source == 1)
+                    if (hasOrderSource && orderSource == 1)
+                    {
+                        Thing forcedTarget;
+                        if (packForcedAffectionEnemy.TryGetValue(PMID, out forcedTarget) && forcedTarget != null)
+                        {
+                            processEnemy(map, forcedTarget);
+                        }
+                        continue;
+                    }
+
+                    // Ignorer les meutes en regroupement ou déjà occupées (si pas de réévaluation)
+                    if (isPackInGroupMode(PMID)
+                        || (packAffectedEnemy.ContainsKey(PMID) && !packsCanReCheckNearestTarget))
+                    {
+                        continue;
+                    }
+
+                    long sumX = 0, sumY = 0, sumZ = 0;
+                    int validCount = 0;
+                    for (int i = 0; i < members.Count; i++)
+                    {
+                        Pawn m = members[i];
+                        if (m != null && m.Map == map && isValidPackMember(m, Utils.getCachedCKilling(m)))
+                        {
+                            IntVec3 pos = m.Position;
+                            sumX += pos.x;
+                            sumY += pos.y;
+                            sumZ += pos.z;
+                            validCount++;
+                        }
+                    }
+
+                    if (validCount > 0)
+                    {
+                        tmpPacksCoordinates[PID] = new IntVec3((int)(sumX / validCount), (int)(sumY / validCount), (int)(sumZ / validCount));
+                    }
+                }
+
+                if (tmpPacksCoordinates.Count == 0)
+                    continue;
+
+                // Réinitialisation des assignations du tick courant
+                foreach (var cp in packs)
+                {
+                    checkEnemiesCurrentAffected[cp.Key] = null;
+                }
+
+                // Recherche de la meilleure paire (Meute -> Ennemi le plus proche)
+                foreach (var cpack in packs)
+                {
+                    string PID = cpack.Key;
+                    if (!tmpPacksCoordinates.ContainsKey(PID))
+                        continue;
+
+                    string PMID = MID + "-" + PID;
+                    int bestDistSq = int.MaxValue;
+                    Thing selEnemy = null;
+                    string selPID = null;
+
+                    bool supMode = Settings.isSupModeEnabled(PID);
+
+                    for (int i = 0; i < tmpTargets.Count; i++)
+                    {
+                        Thing t = tmpTargets[i];
+
+                        if (checkEnemiesCurrentAffected.ContainsValue(t))
+                            continue;
+
+                        // Vérifier si l'ennemi est déjà verrouillé par un ordre humain prioritaire (1)
+                        bool lockedByHuman = false;
+                        foreach (var kvp in packAffectedEnemy)
+                        {
+                            if (kvp.Value == t)
+                            {
+                                int src;
+                                if (packOrderSource.TryGetValue(kvp.Key, out src) && src == 1)
+                                {
+                                    lockedByHuman = true;
+                                }
+                                break;
+                            }
+                        }
+                        if (lockedByHuman)
+                            continue;
+
+                        if (!Utils.isValidEnemy(t, PID)
+                            || Settings.ignoredTargets.Contains(t.def.defName))
+                        {
+                            continue;
+                        }
+
+                        if (supMode)
+                        {
+                            Designation des = map.designationManager.DesignationOn(t);
+                            if (des == null || des.def != Utils.killDesignationDef)
+                                continue;
+                        }
+
+                        // Trouver la meute candidate la plus proche à vol d'oiseau (DistanceToSquared = zéro racine carrée)
+                        string nearestPack = null;
+                        int bestPackDistSq = int.MaxValue;
+
+                        foreach (var el in tmpPacksCoordinates)
+                        {
+                            string candPID = el.Key;
+                            if (checkEnemiesCurrentAffected[candPID] != null)
+                                continue;
+
+                            if (!Utils.isValidEnemy(t, candPID))
+                                continue;
+
+                            string candPMID = MID + "-" + candPID;
+                            if (Settings.isManualModeEnabled(candPID) && getPackForcedAffectionEnemy(candPMID) != t)
+                                continue;
+
+                            if (!Settings.isManualModeEnabled(candPID) && packForcedAffectionEnemy.ContainsValue(t))
+                                continue;
+
+                            int dSq = t.Position.DistanceToSquared(el.Value);
+                            if (dSq < bestPackDistSq)
+                            {
+                                bestPackDistSq = dSq;
+                                nearestPack = candPID;
+                            }
+                        }
+
+                        if (nearestPack != null)
+                        {
+                            int cdistSq = t.Position.DistanceToSquared(tmpPacksCoordinates[PID]);
+                            if (cdistSq < bestDistSq)
+                            {
+                                // Le test coûteux CanReach n'est exécuté QUE si la cible bat la meilleure distance actuelle
+                                if (canPackMembersReach(map, nearestPack, t.Position))
+                                {
+                                    bestDistSq = cdistSq;
+                                    selEnemy = t;
+                                    selPID = nearestPack;
+                                }
+                            }
+                        }
+                    }
+
+                    if (selEnemy != null && selPID != null)
+                    {
+                        // Si l'ennemi était suivi par une autre meute plus éloignée, on libère l'ancienne meute
+                        string existingKey = null;
+                        foreach (var kvp in packAffectedEnemy)
+                        {
+                            if (kvp.Value == selEnemy)
+                            {
+                                existingKey = kvp.Key;
+                                break;
+                            }
+                        }
+
+                        if (existingKey != null)
+                        {
+                            string oldMID = getMIDFromPMID(existingKey);
+                            string oldPID = getPIDFromPMID(existingKey);
+                            if (oldPID != selPID)
+                            {
+                                cancelCurrentPack(Utils.getMapFromMUID(oldMID), oldPID);
+                            }
+                        }
+
+                        checkEnemiesCurrentAffected[selPID] = selEnemy;
+                        manualAllocatePack(selPID, selEnemy, false, 0);
+                        processEnemy(map, selEnemy);
+                    }
+                }
             }
+
             packsCanReCheckNearestTarget = false;
         }
 
@@ -2401,28 +2514,81 @@ namespace aRandomKiwi.KFM
          */
         public float getPackScore(Map map, string PID, ref List<Pawn> packMembers, Thing target)
         {
-            float ret = 0;
-            Comp_Killing ck;
-            packMembers.Clear();
-            if (packs.ContainsKey(PID))
+            if (packMembers == null)
+                packMembers = new List<Pawn>();
+            else
+                packMembers.Clear();
+
+            if (map == null || string.IsNullOrEmpty(PID) || target == null)
+                return 0f;
+
+            List<Pawn> members;
+            if (!packs.TryGetValue(PID, out members) || members.Count == 0)
+                return 0f;
+
+            float totalScore = 0f;
+            District validDistrict = null;
+            District blockedDistrict = null;
+
+            for (int i = 0; i < members.Count; i++)
             {
-                for (int i = packs[PID].Count - 1; i >= 0; i--)
+                Pawn member = members[i];
+                if (member == null || !member.Spawned || member.Map != map || member.Faction != Faction.OfPlayer)
+                    continue;
+
+                Comp_Killing ck = Utils.getCachedCKilling(member);
+                if (ck == null || !isValidPackMember(member, ck))
+                    continue;
+
+                // Vérification instantanée par District avant tout pathfinding A*
+                District mDistrict = member.GetDistrict();
+                if (mDistrict != null)
                 {
-                    Pawn member = packs[PID][i];
-                    if (member == null || !member.Spawned || member.Dead || !member.CanReach(target, PathEndMode.Touch, Danger.Deadly))
+                    if (mDistrict == blockedDistrict)
                         continue;
-                    ////Log.Message(")))"+member.LabelCap);
-                    ck = Utils.getCachedCKilling(member);
-                    //Include pack member only if kill mode enabled and not dead and not downed and (safeMode not active or safeMode active and health> = 50%)
-                    if (ck != null && isValidPackMember(member, ck)
-                        && member.Map == map)
+
+                    if (mDistrict != validDistrict)
                     {
-                        ret += processScore(member);
-                        packMembers.Add(member);
+                        if (!member.CanReach(target, PathEndMode.Touch, Danger.Deadly))
+                        {
+                            blockedDistrict = mDistrict;
+                            continue;
+                        }
+                        validDistrict = mDistrict;
                     }
                 }
+                else if (!member.CanReach(target, PathEndMode.Touch, Danger.Deadly))
+                {
+                    continue;
+                }
+
+                // Ajout du membre valide à la liste passée par référence
+                packMembers.Add(member);
+
+                // Calcul du score individuel
+                float memberScore = member.kindDef.combatPower;
+                if (Settings.allowPackAttackBonus)
+                {
+                    if (ck.KFM_isKing)
+                        memberScore *= (1f + Settings.kingAttackBonus);
+                    else if (ck.KFM_isWarrior)
+                        memberScore *= (1f + Settings.warriorAttackBonus);
+                }
+
+                totalScore += memberScore;
             }
-            return ret;
+
+            // Application du bonus d'attaque global actif de la meute
+            if (totalScore > 0f && Settings.allowPackAttackBonus)
+            {
+                float packBonus = getPackAttackBonus(map, PID, null);
+                if (packBonus != 0f)
+                {
+                    totalScore *= (1f + packBonus);
+                }
+            }
+
+            return totalScore;
         }
 
         /*
@@ -2590,6 +2756,10 @@ namespace aRandomKiwi.KFM
 
         private void reset()
         {
+            tmpTargets.Clear();
+            tmpTargetsSet.Clear();
+            tmpPacksCoordinates.Clear();
+            tmpValidMembers.Clear();
             packBlack.Clear();
             packBlue.Clear();
             packGray.Clear();
@@ -2619,6 +2789,8 @@ namespace aRandomKiwi.KFM
             kingAttackBonus.Clear();
             packOrderSource.Clear();
             checkEnemiesCurrentAffected.Clear();
+
+            mapsWithRallyPoint.Clear();
 
             packsCanReCheckNearestTarget = false;
             Utils.cachedRallyRect = new CellRect(-1, -1, 0, 0);
@@ -2697,6 +2869,8 @@ namespace aRandomKiwi.KFM
                 packOrderSource = new Dictionary<string, int>();
             if (checkEnemiesCurrentAffected == null)
                 checkEnemiesCurrentAffected = new Dictionary<string, Thing>();
+            if (mapsWithRallyPoint == null) 
+                mapsWithRallyPoint = new HashSet<int>();
         }
 
         private Game game;
@@ -2746,6 +2920,13 @@ namespace aRandomKiwi.KFM
         private List<Thing> packAffectedEnemyValues = new List<Thing>();
         private List<string> packForcedAffectionEnemyKeys = new List<string>();
         private List<Thing> packForcedAffectionEnemyValues = new List<Thing>();
+
+        private readonly List<Thing> tmpTargets = new List<Thing>();
+        private readonly HashSet<Thing> tmpTargetsSet = new HashSet<Thing>();
+        private readonly Dictionary<string, IntVec3> tmpPacksCoordinates = new Dictionary<string, IntVec3>();
+        private readonly List<Pawn> tmpValidMembers = new List<Pawn>();
+
+        private HashSet<int> mapsWithRallyPoint = new HashSet<int>();
 
         public bool forceNextCheckEnemy = false;
     }

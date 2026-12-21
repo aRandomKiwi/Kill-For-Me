@@ -18,297 +18,249 @@ namespace aRandomKiwi.KFM
             private static Comp_Killing ck = null;
 
             [HarmonyPostfix]
-            public static void Listener(Pawn_MindState __instance, ref IEnumerable<Gizmo> __result)
+            public static IEnumerable<Gizmo> Listener(IEnumerable<Gizmo> __result, Pawn_MindState __instance)
             {
-                List<Gizmo> ret;
-                Gizmo cur;
-                if (__instance == null || __instance.pawn == null || __result == null)
-                    return;
-
-                if (__instance.pawn.HostileTo(Faction.OfPlayer) && !__instance.pawn.Downed)
+                // Rendu immédiat des gizmos vanilla sans allocation LINQ
+                if (__result != null)
                 {
-                    ret = new List<Gizmo>();
-                    //Add button on enemies allowing to choose via a floatMenu the pack to forcefully affect
-                    cur = new Command_Action
+                    foreach (Gizmo g in __result)
+                    {
+                        yield return g;
+                    }
+                }
+
+                if (__instance == null || __instance.pawn == null)
+                    yield break;
+
+                Pawn pawn = __instance.pawn;
+
+                // Bouton d'attaque forcée sur les ennemis sélectionnés
+                if (pawn.HostileTo(Faction.OfPlayer) && !pawn.Downed)
+                {
+                    yield return new Command_Action
                     {
                         icon = Utils.texForceKill,
                         defaultLabel = "KFM_ForceKillLabel".Translate(),
                         defaultDesc = "KFM_ForceKillDesc".Translate(),
                         action = delegate ()
                         {
-                            Utils.GCKFM.showFloatMenuForceKill(__instance.pawn);
+                            Utils.GCKFM.showFloatMenuForceKill(pawn);
                         }
                     };
-                    ret.Add(cur);
-                    __result = __result.Concat(ret);
                 }
 
-                if(prevPawn != __instance.pawn)
+                if (prevPawn != pawn)
                 {
-                    prevPawn = __instance.pawn;
-                    ck = Utils.getCachedCKilling(__instance.pawn);
+                    prevPawn = pawn;
+                    ck = Utils.getCachedCKilling(pawn);
                 }
 
-                //Following buttons reserved for killer animals
-                if (ck == null || !ck.killEnabled())
-                    return;
+                if (ck == null || !ck.killEnabled() || !Utils.hasLearnedKilling(pawn))
+                    yield break;
 
-                //Add button to cancel an order from a current pack (target)
-                if (Utils.hasLearnedKilling(__instance.pawn)){
-                    ret = new List<Gizmo>();
+                // Bouton de changement de meute (si non-roi)
+                if (!string.IsNullOrEmpty(ck.KFM_PID) && !ck.KFM_isKing)
+                {
+                    Material iconMat = Utils.getPackTexture(ck.KFM_PID);
+                    Texture2D icon = iconMat != null ? (Texture2D)iconMat.mainTexture : null;
 
-                    //Add button allowing to change the pack if not a king
-                    if (ck.KFM_PID != null && ck.KFM_PID != "" && !ck.KFM_isKing)
-                     {
-                        Material iconMat = Utils.getPackTexture(ck.KFM_PID);
-                        Texture2D icon = (Texture2D)iconMat.mainTexture;
-
-                        cur = new Command_Action
+                    yield return new Command_Action
+                    {
+                        icon = icon,
+                        defaultLabel = "",
+                        defaultDesc = "",
+                        action = delegate ()
                         {
-                            icon = icon,
-                            defaultLabel = "",
-                            defaultDesc = "",
-                            action = delegate ()
+                            if (pawn == null)
+                                return;
+
+                            List<FloatMenuOption> opts = new List<FloatMenuOption>();
+                            for (int i = 0; i < Utils.PACKS.Length; i++)
                             {
-                                if (__instance != null && __instance.pawn != null)
+                                string PID = Utils.PACKS[i];
+                                opts.Add(new FloatMenuOption(("KFM_" + PID + "ColorLib").Translate(), delegate
                                 {
-                                    List<FloatMenuOption> opts = new List<FloatMenuOption>();
+                                    List<object> receptors = Find.Selector.SelectedObjects;
+                                    if (receptors == null)
+                                        return;
 
-                                    for (int i = 0; i != Utils.PACKS.Count(); i++)
+                                    for (int j = 0; j < receptors.Count; j++)
                                     {
-                                        var PID = Utils.PACKS[i];
+                                        Pawn cpawn = receptors[j] as Pawn;
+                                        if (cpawn == null || cpawn.Faction == null || !cpawn.Faction.IsPlayer)
+                                            continue;
 
-                                        opts.Add(new FloatMenuOption(("KFM_" + PID + "ColorLib").Translate(), delegate
+                                        Comp_Killing cck = Utils.getCachedCKilling(cpawn);
+                                        if (cck == null || !cck.killEnabled() || !Utils.hasLearnedKilling(cpawn))
+                                            continue;
+
+                                        if (cck.KFM_isWarrior)
                                         {
-                                            List<object> receptors = Find.Selector.SelectedObjects;
-                                            if (receptors == null)
-                                                return;
-
-                                            foreach (var entry in receptors)
-                                            {
-                                                try
-                                                {
-                                                    if (entry == null || !(entry is Pawn))
-                                                        continue;
-                                                }
-                                                catch (Exception)
-                                                {
-                                                    continue;
-                                                }
-
-                                                Pawn cpawn = (Pawn)entry;
-                                                ck = Utils.getCachedCKilling(cpawn);
-                                                if (ck == null || !cpawn.Faction.IsPlayer || !ck.killEnabled() || !Utils.hasLearnedKilling(cpawn))
-                                                    continue;
-
-                                                //If warrior we remove the status
-                                                if (ck.KFM_isWarrior)
-                                                {
-                                                    Utils.GCKFM.unsetPackWarrior(cpawn);
-                                                }
-                                                //If king we deactivate the modification
-                                                if (ck.KFM_isKing)
-                                                {
-                                                    Messages.Message("KFM_cannotChangeKingPack".Translate(cpawn.LabelCap), MessageTypeDefOf.NeutralEvent);
-                                                    continue;
-                                                }
-
-                                                //If an animal is currently mobilized (via its pack), it is made to stop its work
-                                                Utils.GCKFM.cancelCurrentPackMemberJob(cpawn);
-                                                //If the animal is currently in grouping mode, it is made to stop its work
-                                                Utils.GCKFM.cancelCurrentPackMemberGroupJob(cpawn);
-
-                                                //We remove the pawn from its current pack
-                                                Utils.GCKFM.removePackMember(ck.KFM_PID, cpawn);
-                                                //Addition to the news
-                                                Utils.GCKFM.addPackMember(PID, cpawn);
-                                                ck.KFM_PID = PID;
-                                            }
-
-                                        }, MenuOptionPriority.Default, null, null, 0f, null, null));
-                                    }
-
-
-                                    FloatMenu floatMenuMap = new FloatMenu(opts, "");
-                                    Find.WindowStack.Add(floatMenuMap);
-                                }
-                            }
-                        };
-                        ret.Add(cur);
-                    }
-
-                    //If parameters allow it, it is possible to define as real the kings of a pack
-                    if (Settings.allowManualKingSet)
-                    {
-                        //If the current pawn is not already kings
-                        if (!ck.KFM_isKing)
-                        {
-                            cur = new Command_Action
-                            {
-                                icon = Utils.texManualKing,
-                                defaultLabel = "KFM_ManualKingSetLabel".Translate(),
-                                defaultDesc = "KFM_ManualKingSetDesc".Translate(),
-                                action = delegate ()
-                                {
-                                    Utils.GCKFM.unsetPackKing(ck.KFM_PID);
-                                    Utils.GCKFM.setPackKing(ck.KFM_PID, __instance.pawn);
-                                }
-                            };
-                            ret.Add(cur);
-                        }
-                    }
-
-                    if (ck.KFM_isKing)
-                    {
-                        cur = new Command_Action
-                        {
-                            icon = Utils.texTransfertKing,
-                            defaultLabel = "KFM_TransfertKing".Translate(),
-                            defaultDesc = "KFM_TransfertKingDesc".Translate(),
-                            action = delegate ()
-                            {
-                                List<FloatMenuOption> opts = new List<FloatMenuOption>();
-
-                                for (int i = 0; i != Utils.PACKS.Count(); i++)
-                                {
-                                    var PID = Utils.PACKS[i];
-                                    List<Pawn> cpack = Utils.GCKFM.getPack(PID);
-
-                                    //Logic, we don't want the current pack AND only packs with members
-                                    if (cpack == null || PID == ck.KFM_PID || cpack.Count <= 1)
-                                        continue;
-
-                                    opts.Add(new FloatMenuOption(("KFM_" + PID + "ColorLib").Translate(), delegate
-                                    {
-                                        Utils.GCKFM.reassignKing(ck.KFM_PID, PID);
-
-                                    }, MenuOptionPriority.Default, null, null, 0f, null, null));
-                                }
-
-
-                                FloatMenu floatMenuMap = new FloatMenu(opts, "");
-                                Find.WindowStack.Add(floatMenuMap);
-                            }
-                        };
-                        ret.Add(cur);
-                    }
-
-                    //Added button allowing the pack to designate a target
-                    ret.Add( new Designator_TargetToKill(ck.KFM_PID));
-
-
-                    Thing affectedEnemy = Utils.GCKFM.getAffectedEnemy(__instance.pawn.Map, ck.KFM_PID);
-                    if (affectedEnemy != null)
-                    {
-                        //Cancellation of mobilization in progress
-                        cur = new Command_Action
-                        {
-                            icon = Utils.texCancelKill,
-                            defaultLabel = "KFM_ForceCancelKillLabel".Translate(),
-                            defaultDesc = "KFM_ForceCancelKillDesc".Translate(),
-                            action = delegate ()
-                            {
-                                if (__instance != null && __instance.pawn!= null)
-                                {
-                                    Comp_Killing ck2 = Utils.getCachedCKilling(__instance.pawn);
-                                    if (ck2 != null && affectedEnemy != null)
-                                    {
-                                        if (Utils.GCKFM.isHalfOfPackNearEachOther(ck2.parent.Map, ck2.KFM_PID))
+                                            Utils.GCKFM.unsetPackWarrior(cpawn);
+                                        }
+                                        if (cck.KFM_isKing)
                                         {
-                                            //If necessary, we force non-return to the rallying point of the members to save time
-                                            Utils.GCKFM.setLastAffectedEndedGT(Utils.GCKFM.getPackMapID(ck2.parent.Map, ck2.KFM_PID), Find.TickManager.TicksGame);
+                                            Messages.Message("KFM_cannotChangeKingPack".Translate(cpawn.LabelCap), MessageTypeDefOf.NeutralEvent);
+                                            continue;
                                         }
 
-                                        string optText2 = ("KFM_PackColor" + ck2.KFM_PID).Translate();
-                                        Utils.GCKFM.cancelCurrentPack(__instance.pawn.Map, ck2.KFM_PID);
-                                        Messages.Message("KFM_ForceDeallocateOK".Translate(optText2.CapitalizeFirst(), affectedEnemy.LabelCap), MessageTypeDefOf.NeutralEvent, false);
+                                        Utils.GCKFM.cancelCurrentPackMemberJob(cpawn);
+                                        Utils.GCKFM.cancelCurrentPackMemberGroupJob(cpawn);
+
+                                        Utils.GCKFM.removePackMember(cck.KFM_PID, cpawn);
+                                        Utils.GCKFM.addPackMember(PID, cpawn);
+                                        cck.KFM_PID = PID;
                                     }
+                                }, MenuOptionPriority.Default, null, null, 0f, null, null));
+                            }
+
+                            Find.WindowStack.Add(new FloatMenu(opts, ""));
+                        }
+                    };
+                }
+
+                // Définition manuelle du roi
+                if (Settings.allowManualKingSet && !ck.KFM_isKing)
+                {
+                    yield return new Command_Action
+                    {
+                        icon = Utils.texManualKing,
+                        defaultLabel = "KFM_ManualKingSetLabel".Translate(),
+                        defaultDesc = "KFM_ManualKingSetDesc".Translate(),
+                        action = delegate ()
+                        {
+                            Utils.GCKFM.unsetPackKing(ck.KFM_PID);
+                            Utils.GCKFM.setPackKing(ck.KFM_PID, pawn);
+                        }
+                    };
+                }
+
+                // Transfert du statut de roi
+                if (ck.KFM_isKing)
+                {
+                    yield return new Command_Action
+                    {
+                        icon = Utils.texTransfertKing,
+                        defaultLabel = "KFM_TransfertKing".Translate(),
+                        defaultDesc = "KFM_TransfertKingDesc".Translate(),
+                        action = delegate ()
+                        {
+                            List<FloatMenuOption> opts = new List<FloatMenuOption>();
+                            for (int i = 0; i < Utils.PACKS.Length; i++)
+                            {
+                                string PID = Utils.PACKS[i];
+                                List<Pawn> cpack = Utils.GCKFM.getPack(PID);
+                                if (cpack == null || PID == ck.KFM_PID || cpack.Count <= 1)
+                                    continue;
+
+                                opts.Add(new FloatMenuOption(("KFM_" + PID + "ColorLib").Translate(), delegate
+                                {
+                                    Utils.GCKFM.reassignKing(ck.KFM_PID, PID);
+                                }, MenuOptionPriority.Default, null, null, 0f, null, null));
+                            }
+
+                            Find.WindowStack.Add(new FloatMenu(opts, ""));
+                        }
+                    };
+                }
+
+                // Désignateur de cible
+                yield return new Designator_TargetToKill(ck.KFM_PID);
+
+                // Annulation de la mobilisation en cours (plus de double Concat)
+                Thing affectedEnemy = Utils.GCKFM.getAffectedEnemy(pawn.Map, ck.KFM_PID);
+                if (affectedEnemy != null)
+                {
+                    yield return new Command_Action
+                    {
+                        icon = Utils.texCancelKill,
+                        defaultLabel = "KFM_ForceCancelKillLabel".Translate(),
+                        defaultDesc = "KFM_ForceCancelKillDesc".Translate(),
+                        action = delegate ()
+                        {
+                            if (pawn != null && pawn.Map != null)
+                            {
+                                Comp_Killing ck2 = Utils.getCachedCKilling(pawn);
+                                if (ck2 != null && affectedEnemy != null)
+                                {
+                                    if (Utils.GCKFM.isHalfOfPackNearEachOther(pawn.Map, ck2.KFM_PID))
+                                    {
+                                        Utils.GCKFM.setLastAffectedEndedGT(Utils.GCKFM.getPackMapID(pawn.Map, ck2.KFM_PID), Find.TickManager.TicksGame);
+                                    }
+
+                                    string optText2 = ("KFM_PackColor" + ck2.KFM_PID).Translate();
+                                    Utils.GCKFM.cancelCurrentPack(pawn.Map, ck2.KFM_PID);
+                                    Messages.Message("KFM_ForceDeallocateOK".Translate(optText2.CapitalizeFirst(), affectedEnemy.LabelCap), MessageTypeDefOf.NeutralEvent, false);
+                                }
+                            }
+                        }
+                    };
+                }
+
+                // Regroupement de meute
+                if (!Settings.disallowPackGroupMode && (!Settings.allowPackGroupModeOnlyIfKing || Utils.GCKFM.packHasKing(ck.KFM_PID)))
+                {
+                    yield return new Designator_GroupToPoint(ck.KFM_PID, delegate (IntVec3 pos)
+                    {
+                        Utils.GCKFM.enablePackGroupMode(ck.KFM_PID, pawn.Map, pos);
+                        return true;
+                    });
+
+                    if (Utils.GCKFM.isPackInGroupMode(pawn.Map, ck.KFM_PID))
+                    {
+                        yield return new Command_Action
+                        {
+                            icon = Utils.texCancelRegroup,
+                            defaultLabel = "KFM_CancelRegroupLabel".Translate(),
+                            defaultDesc = "KFM_CancelRegroupDesc".Translate(),
+                            action = delegate ()
+                            {
+                                if (pawn.Map != null)
+                                {
+                                    if (Utils.GCKFM.isHalfOfPackNearEachOther(pawn.Map, ck.KFM_PID))
+                                    {
+                                        Utils.GCKFM.setLastAffectedEndedGT(Utils.GCKFM.getPackMapID(pawn.Map, ck.KFM_PID), Find.TickManager.TicksGame);
+                                    }
+                                    Utils.GCKFM.disableGroupMode(ck.KFM_PID, pawn.Map);
                                 }
                             }
                         };
-                        ret.Add(cur);
-                        __result = __result.Concat(ret);
                     }
-
-
-                    //If parameters allow it
-                    if (!Settings.disallowPackGroupMode && (!Settings.allowPackGroupModeOnlyIfKing
-                        || Utils.GCKFM.packHasKing(ck.KFM_PID)))
-                    {
-                        //Added pack grouping button
-                        Designator draft = new Designator_GroupToPoint(ck.KFM_PID, delegate (IntVec3 pos)
-                        {
-                            Utils.GCKFM.enablePackGroupMode(ck.KFM_PID, __instance.pawn.Map, pos);
-                            return true;
-                        });
-
-                        ret.Add(draft);
-
-                        //Add button to cancel a regrouping if the pack is in regrouping mode
-                        if (Utils.GCKFM.isPackInGroupMode(ck.parent.Map, ck.KFM_PID))
-                        {
-                            cur = new Command_Action
-                            {
-                                icon = Utils.texCancelRegroup,
-                                defaultLabel = "KFM_CancelRegroupLabel".Translate(),
-                                defaultDesc = "KFM_CancelRegroupDesc".Translate(),
-                                action = delegate ()
-                                {
-                                    if (Utils.GCKFM.isHalfOfPackNearEachOther(ck.parent.Map, ck.KFM_PID))
-                                    {
-                                        //If necessary, we force non-return to the rallying point of the members to save time
-                                        Utils.GCKFM.setLastAffectedEndedGT( Utils.GCKFM.getPackMapID(ck.parent.Map, ck.KFM_PID), Find.TickManager.TicksGame);
-                                    }
-
-                                    Utils.GCKFM.disableGroupMode(ck.KFM_PID, ck.parent.Map);
-                                }
-                            };
-                            ret.Add(cur);
-                        }
-                    }
-
-
-                    __result = __result.Concat(ret);
                 }
-
             }
         }
-
-
-
-
-
 
         [HarmonyPatch(typeof(Pawn_MindState), "StartFleeingBecauseOfPawnAction")]
         public class StartFleeingBecauseOfPawnAction
         {
+            private static readonly List<Thing> tmpThreats = new List<Thing>(1);
+
             [HarmonyPrefix]
             public static bool Replacement(Pawn_MindState __instance, Thing instigator)
             {
-                // if it is an animal in killer mode there will be a different treatment from the others, otherwise we send to the vanilla routine with the possibility of the herdAnimals herd escaping
-                // Indeed because for animals in killer mode of the herAnimals type (elephnt, rhino, etc ...) there is an additional code in the vanilla which means that there is a 10% chance that they will all fly in a ray
-                // of 25 if one of them is injured which is not tolerable
-                Comp_Killing ck = Utils.getCachedCKilling(__instance.pawn);
-                if ( (__instance.pawn.CurJob != null && __instance.pawn.CurJob.def.defName == Utils.killJob)
-                    || (ck != null
-                        && Find.TickManager.TicksGame - Utils.GCKFM.getLastAffectedEndedGT(__instance.pawn.Map, ck.KFM_PID) <= Utils.gtBeforeReturnToRallyPoint))
+                if (__instance == null || __instance.pawn == null)
+                    return true;
+
+                Pawn pawn = __instance.pawn;
+                Comp_Killing ck = Utils.getCachedCKilling(pawn);
+                if ((pawn.CurJob != null && pawn.CurJob.def.defName == Utils.killJob)
+                    || (ck != null && pawn.Map != null
+                        && Find.TickManager.TicksGame - Utils.GCKFM.getLastAffectedEndedGT(pawn.Map, ck.KFM_PID) <= Utils.gtBeforeReturnToRallyPoint))
                 {
-                    //If not in termiantor mode, in terminator mode no leak
-                    if (!Settings.preventFleeWhenHit)
+                    if (!Settings.preventFleeWhenHit && instigator != null)
                     {
-                        List<Thing> threats = new List<Thing>
+                        tmpThreats.Clear();
+                        tmpThreats.Add(instigator);
+                        IntVec3 fleeDest = CellFinderLoose.GetFleeDest(pawn, tmpThreats, pawn.Position.DistanceTo(instigator.Position) + 14f);
+                        tmpThreats.Clear();
+
+                        if (fleeDest != pawn.Position)
                         {
-                            instigator
-                        };
-                        IntVec3 fleeDest = CellFinderLoose.GetFleeDest(__instance.pawn, threats, __instance.pawn.Position.DistanceTo(instigator.Position) + 14f);
-                        if (fleeDest != __instance.pawn.Position)
-                        {
-                            __instance.pawn.jobs.StartJob(new Job(JobDefOf.Flee, fleeDest, instigator), JobCondition.InterruptOptional, null, false, true, null, null, false);
+                            pawn.jobs.StartJob(new Job(JobDefOf.Flee, fleeDest, instigator), JobCondition.InterruptOptional, null, false, true, null, null, false);
                         }
                     }
                     return false;
                 }
-
 
                 return true;
             }

@@ -10,30 +10,37 @@ namespace aRandomKiwi.KFM
     {
         public override ThinkNode DeepCopy(bool resolve = true)
         {
-            return (JobGiver_EnemyKill)base.DeepCopy(resolve);
+            JobGiver_EnemyKill obj = (JobGiver_EnemyKill)base.DeepCopy(resolve);
+            obj.alone = this.alone;
+            obj.manualCall = this.manualCall;
+            obj.selectedWaitingPoint = this.selectedWaitingPoint;
+            obj.selectedWaitingPoint2 = this.selectedWaitingPoint2;
+            obj.target = this.target;
+            return obj;
         }
 
         protected override Job TryGiveJob(Pawn pawn)
         {
-            string jobName = Utils.killJob;
-            Comp_Killing ch;
-
-            if (pawn == null || target == null || !pawn.GetComp<Comp_Killing>().killEnabled())
+            if (pawn == null || target == null)
                 return null;
 
-            ch = Utils.getCachedCKilling(pawn);
+            Comp_Killing ch = Utils.getCachedCKilling(pawn);
+            if (ch == null || !ch.killEnabled())
+                return null;
+
             if (!alone)
             {
                 ch.KFM_waitingPoint = selectedWaitingPoint;
                 ch.KFM_waitingPoint2 = selectedWaitingPoint2;
             }
             else
-                ch.KFM_waitingPoint.x = -1;
-
-            return new Job(DefDatabase<JobDef>.GetNamed(jobName, true), target)
             {
-                killIncappedTarget = Settings.isAttackUntilDeathEnabled(pawn)
-            };
+                ch.KFM_waitingPoint.x = -1;
+            }
+
+            Job job = JobMaker.MakeJob(Utils.killJobDef, target);
+            job.killIncappedTarget = Settings.isAttackUntilDeathEnabled(pawn);
+            return job;
         }
 
         public bool alone = false;
@@ -41,6 +48,5 @@ namespace aRandomKiwi.KFM
         public IntVec3 selectedWaitingPoint;
         public IntVec3 selectedWaitingPoint2;
         public Thing target;
-        private const float MinDistFromEnemy = 27f;
     }
 }

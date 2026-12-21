@@ -1,7 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Linq;
 using UnityEngine;
 using Verse;
 using RimWorld;
@@ -26,85 +24,88 @@ namespace aRandomKiwi.KFM
 
         public override AcceptanceReport CanDesignateCell(IntVec3 c)
         {
-            if (!c.InBounds(base.Map))
+            Map map = base.Map;
+            if (map == null || !c.InBounds(map) || c.Fogged(map))
             {
                 return false;
             }
-            if (!this.KillablesInCell(c).Any<Thing>())
+
+            List<Thing> thingList = c.GetThingList(map);
+            for (int i = 0; i < thingList.Count; i++)
             {
-                return "KFM_DesignatorKillNeedSelectKillable".Translate();
+                if (this.CanDesignateThing(thingList[i]).Accepted)
+                {
+                    return true;
+                }
             }
-            return true;
+
+            return "KFM_DesignatorKillNeedSelectKillable".Translate();
         }
 
         public override AcceptanceReport CanDesignateThing(Thing t)
         {
-            base.CanDesignateThing(t);
-
-            //Check if this is a valid enemy
-            if ( !Utils.isValidEnemy(t) )
+            if (t == null || t.Map == null || !Utils.isValidEnemy(t))
                 return false;
 
-            //Check if all pack members can access the target
-            if (!Utils.GCKFM.canPackMembersReach(t.Map, PID, t.Position))
-                return false;
+            // Cache du résultat CanReach pendant 30 ticks pour éviter les chutes de FPS au survol
+            int currentTick = Find.TickManager.TicksGame;
+            if (t == lastCheckedThing && (currentTick - lastCheckTick) < 30)
+            {
+                return lastCanReach;
+            }
 
-            target = t;
+            lastCheckedThing = t;
+            lastCheckTick = currentTick;
+            lastCanReach = Utils.GCKFM.canPackMembersReach(t.Map, PID, t.Position);
 
-            return true;
+            return lastCanReach;
         }
 
         public override bool DragDrawMeasurements
         {
-            get
-            {
-                return false;
-            }
+            get { return false; }
         }
 
         public override void DesignateSingleCell(IntVec3 c)
         {
             this.pos = c;
-            this.cmap = Current.Game.CurrentMap;
+            this.cmap = base.Map;
+            this.target = null;
+
+            if (this.cmap != null && !c.Fogged(this.cmap))
+            {
+                List<Thing> thingList = c.GetThingList(this.cmap);
+                for (int i = 0; i < thingList.Count; i++)
+                {
+                    if (this.CanDesignateThing(thingList[i]).Accepted)
+                    {
+                        this.target = thingList[i];
+                        break;
+                    }
+                }
+            }
         }
 
         protected override void FinalizeDesignationSucceeded()
         {
             base.FinalizeDesignationSucceeded();
 
-            //We check if at least 50% of the members of the pack are close to each other
+            if (target == null || target.Map == null)
+                return;
+
             if (Utils.GCKFM.isHalfOfPackNearEachOther(target.Map, PID))
             {
                 string PMID = Utils.GCKFM.getPackMapID(target.Map, PID);
-                //If necessary, we force non-return to the rallying point of the members to save time
-                Utils.GCKFM.setLastAffectedEndedGT(PMID,Find.TickManager.TicksGame);
+                Utils.GCKFM.setLastAffectedEndedGT(PMID, Find.TickManager.TicksGame);
             }
 
-            //We force the call to checkEnnemies at the next Tick to avoid latencies
             Utils.GCKFM.forceNextCheckEnemy = true;
-
-            //We assign the pack to the new target ....
             Utils.GCKFM.manualAllocatePack(PID, target);
 
-            //Sound and visual animation
             SoundDefOf.DraftOn.PlayOneShotOnCamera(null);
-            FleckMaker.ThrowDustPuffThick(pos.ToVector3Shifted(), cmap, 4.0f, Color.red);
-        }
-
-
-        [DebuggerHidden]
-        private IEnumerable<Thing> KillablesInCell(IntVec3 c)
-        {
-            if (!c.Fogged(base.Map))
+            if (cmap != null)
             {
-                List<Thing> thingList = c.GetThingList(base.Map);
-                for (int i = 0; i < thingList.Count; i++)
-                {
-                    if (this.CanDesignateThing(thingList[i]).Accepted)
-                    {
-                        yield return thingList[i];
-                    }
-                }
+                FleckMaker.ThrowDustPuffThick(pos.ToVector3Shifted(), cmap, 4.0f, Color.red);
             }
         }
 
@@ -112,5 +113,9 @@ namespace aRandomKiwi.KFM
         private Thing target;
         private Map cmap;
         private string PID;
+
+        private Thing lastCheckedThing = null;
+        private int lastCheckTick = -999;
+        private bool lastCanReach = false;
     }
 }

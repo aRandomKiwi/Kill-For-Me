@@ -10,17 +10,33 @@ namespace aRandomKiwi.KFM
     {
         static HarmonyPatches()
         {
-            /*foreach (ThingDef thingDef in DefDatabase<ThingDef>.AllDefs)
-            {
-                if (thingDef.race != null && thingDef.race.Animal)
-                {
-                    thingDef.comps.Add(new CompProps_Killing());
-                }
-            }*/
-            var inst = new Harmony("rimworld.randomKiwi.KFM");
-            inst.PatchAll(Assembly.GetExecutingAssembly());
+            Harmony inst = new Harmony("rimworld.randomKiwi.KFM");
+            Assembly assembly = Assembly.GetExecutingAssembly();
 
-            Utils.setAllowAllToKillState();
+            foreach (Type type in assembly.GetTypes())
+            {
+                // On ne traite que les classes décorées avec [HarmonyPatch]
+                if (type.GetCustomAttributes(typeof(HarmonyPatch), true).Length > 0)
+                {
+                    try
+                    {
+                        inst.CreateClassProcessor(type).Patch();
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Error($"[Kill For Me] Harmony patch failed {type.FullName} : {ex}");
+                    }
+                }
+            }
+
+            try
+            {
+                Utils.setAllowAllToKillState();
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"[Kill For Me] Error on setAllowAllToKillState init : {ex}");
+            }
         }
 
         public static FieldInfo MapFieldInfo;

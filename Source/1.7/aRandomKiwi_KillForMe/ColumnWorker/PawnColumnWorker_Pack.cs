@@ -1,7 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Text;
 using UnityEngine;
 using Verse;
 using RimWorld;
@@ -10,12 +8,17 @@ namespace aRandomKiwi.KFM
 {
     public class PawnColumnWorker_Pack : PawnColumnWorker
     {
+        // Délégués statiques réutilisés (zéro allocation par frame)
+        private static readonly Func<Pawn, string> cachedGetPayload = PackSelectButton_GetPackName;
+        private static readonly Func<Pawn, IEnumerable<Widgets.DropdownMenuElement<string>>> cachedMenuGenerator = PackSelectButton_GenerateMenu;
+
+        // Cache des libellés traduits et tronqués pour éviter .Translate() + .Truncate() à 60 FPS
+        private static readonly Dictionary<string, string> cachedLabels = new Dictionary<string, string>();
+        private static float lastCachedWidth = -1f;
+
         protected override GameFont DefaultHeaderFont
         {
-            get
-            {
-                return GameFont.Tiny;
-            }
+            get { return GameFont.Tiny; }
         }
 
         public override int GetMinWidth(PawnTable table)
@@ -30,30 +33,41 @@ namespace aRandomKiwi.KFM
 
         public override void DoCell(Rect rect, Pawn pawn, PawnTable table)
         {
-            if (!this.CanAssignPack(pawn) || pawn == null)
-            {
+            if (pawn == null || !this.CanAssignPack(pawn))
                 return;
-            }
+
             Comp_Killing ck = Utils.getCachedCKilling(pawn);
-            if (ck == null)
+            if (ck == null || string.IsNullOrEmpty(ck.KFM_PID))
                 return;
 
             Rect rect2 = rect.ContractedBy(2f);
-            //Callback called to return the current animal's assignment pack
-            Func<Pawn, string> getPayload = new Func<Pawn, string>(PackSelectButton_GetPackName);
-            //Generation callback from the drop-down list of available packs
-            Func<Pawn, IEnumerable<Widgets.DropdownMenuElement<string>>> menuGenerator = new Func<Pawn, IEnumerable<Widgets.DropdownMenuElement<string>>>(PackSelectButton_GenerateMenu);
-            string part = "";
-            
-            if (ck != null)
+            string buttonLabel = GetCachedButtonLabel(ck.KFM_PID, ck.KFM_isKing, ck.KFM_isWarrior, rect.width);
+
+            Widgets.Dropdown<Pawn, string>(rect2, pawn, cachedGetPayload, cachedMenuGenerator, buttonLabel, null, buttonLabel, null, null, false);
+        }
+
+        private static string GetCachedButtonLabel(string pid, bool isKing, bool isWarrior, float width)
+        {
+            if (Mathf.Abs(width - lastCachedWidth) > 0.5f)
             {
-                if (ck.KFM_isKing)
-                    part = " (" + ("KFM_KingText").Translate() + ")";
-                else if (ck.KFM_isWarrior)
-                    part = " (" + ("KFM_WarriorText").Translate() + ")";
+                cachedLabels.Clear();
+                lastCachedWidth = width;
             }
-            string buttonLabel = ("KFM_"+ck.KFM_PID+"ColorLib").Translate().Truncate(rect.width, null)+part;
-			Widgets.Dropdown<Pawn, string>(rect2, pawn, getPayload, menuGenerator, buttonLabel, null, buttonLabel, null, null, false);
+
+            string cacheKey = pid + (isKing ? "_K" : (isWarrior ? "_W" : "_N"));
+            string result;
+            if (!cachedLabels.TryGetValue(cacheKey, out result))
+            {
+                string part = "";
+                if (isKing)
+                    part = " (" + "KFM_KingText".Translate() + ")";
+                else if (isWarrior)
+                    part = " (" + "KFM_WarriorText".Translate() + ")";
+
+                result = ("KFM_" + pid + "ColorLib").Translate().Truncate(width, null) + part;
+                cachedLabels[cacheKey] = result;
+            }
+            return result;
         }
 
         public override int Compare(Pawn a, Pawn b)
@@ -69,77 +83,64 @@ namespace aRandomKiwi.KFM
 
         private bool CanAssignPack(Pawn pawn)
         {
-            return Utils.hasLearnedKilling(pawn);
+            return pawn != null && Utils.hasLearnedKilling(pawn);
         }
 
         private int GetValueToCompare1(Pawn pawn)
         {
             if (!this.CanAssignPack(pawn))
-            {
                 return 0;
-            }
+
             Comp_Killing ck = Utils.getCachedCKilling(pawn);
-            if (ck == null)
-            {
-                return 1;
-            }
-            return 2;
+            return ck == null ? 1 : 2;
         }
 
         private string GetValueToCompare2(Pawn pawn)
         {
             Comp_Killing ck = Utils.getCachedCKilling(pawn);
-            if (ck != null)
+            if (ck != null && !string.IsNullOrEmpty(ck.KFM_PID))
             {
                 return ("KFM_" + ck.KFM_PID + "ColorLib").Translate();
             }
             return string.Empty;
         }
 
-        /*
-         * Obtaining pack of running animal
-         */
         private static string PackSelectButton_GetPackName(Pawn pet)
         {
             Comp_Killing ck = Utils.getCachedCKilling(pet);
-            if (ck != null)
+            if (ck != null && !string.IsNullOrEmpty(ck.KFM_PID))
                 return ("KFM_" + ck.KFM_PID + "ColorLib").Translate();
-            else
-                return "";
+
+            return "";
         }
 
-        /*
-         * Obtaining the list of packs assignable to the running animal
-         */
         private static IEnumerable<Widgets.DropdownMenuElement<string>> PackSelectButton_GenerateMenu(Pawn p)
         {
             Comp_Killing ck = Utils.getCachedCKilling(p);
-
             if (ck == null)
                 yield break;
 
             string curPID = ck.KFM_PID;
-            for (int i=0; i!= Utils.PACKS.Count(); i++)
+            for (int i = 0; i < Utils.PACKS.Length; i++)
             {
-                var PID = Utils.PACKS[i];
-                //We remove the pack of the running animal if it has one.
+                string PID = Utils.PACKS[i];
                 if (curPID == PID)
                     continue;
+
                 yield return new Widgets.DropdownMenuElement<string>
                 {
-                    option = new FloatMenuOption(("KFM_"+PID+"ColorLib").Translate(), delegate
+                    option = new FloatMenuOption(("KFM_" + PID + "ColorLib").Translate(), delegate
                     {
                         Comp_Killing ck2 = Utils.getCachedCKilling(p);
                         if (ck2 == null)
                             return;
 
-                        //If animal is a kings we refuse
                         if (ck2.KFM_isKing)
                         {
-                            Messages.Message("KFM_cannotChangeKingPack".Translate(p.LabelCap),MessageTypeDefOf.NeutralEvent);
+                            Messages.Message("KFM_cannotChangeKingPack".Translate(p.LabelCap), MessageTypeDefOf.NeutralEvent);
                             return;
                         }
-                        //If warrior we remove the status
+
                         if (ck2.KFM_isWarrior)
                         {
                             Find.WindowStack.Add(new Dialog_Msg("KFM_ConfirmWarriorChangePackTitle".Translate(), "KFM_ConfirmWarriorChangePackDetail".Translate(p.LabelCap), delegate
@@ -150,31 +151,25 @@ namespace aRandomKiwi.KFM
                         }
                         else
                         {
-                            changePack(p,PID);
+                            changePack(p, PID);
                         }
-                        
                     }, MenuOptionPriority.Default, null, null, 0f, null, null)
                 };
             }
-            yield break;
         }
 
-        static private void changePack(Pawn p, string PID)
+        private static void changePack(Pawn p, string PID)
         {
             Comp_Killing ck = Utils.getCachedCKilling(p);
             if (ck == null)
                 return;
-            //If an animal is currently mobilized (via its pack), it is made to stop its work
+
             Utils.GCKFM.cancelCurrentPackMemberJob(p);
-            //If the animal is currently in grouping mode, it is made to stop its work
             Utils.GCKFM.cancelCurrentPackMemberGroupJob(p);
 
-            //We remove the pawn from its current pack
             Utils.GCKFM.removePackMember(ck.KFM_PID, p);
-            //Addition to the news
             Utils.GCKFM.addPackMember(PID, p);
             ck.KFM_PID = PID;
         }
-
     }
 }

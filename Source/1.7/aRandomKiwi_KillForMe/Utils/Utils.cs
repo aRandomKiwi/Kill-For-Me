@@ -42,41 +42,71 @@ namespace aRandomKiwi.KFM
         /*
          * Check if the designated thing is a valid enemy with regard to the parameters
          */
-        public static bool isValidEnemyLow(Thing t, string PID="")
+        public static bool isValidEnemyLow(Thing t, string PID = "")
         {
-            Pawn pawn = t as Pawn;
-            
-            bool isBuilding = t is Building_Turret || t is Building_Door || Settings.defaultBuildingToAttack.Contains(t.def.defName);
-            /*if (t is Building_CrashedShipPart)
-                Log.Message("LOL !!! " + isBuilding);*/
-            if ( t.Spawned && (t is Pawn || isBuilding || t is Hive)
-                && ((Settings.isSupModeEnabled(PID) && (t.Map.designationManager.DesignationOn(t) != null && t.Map.designationManager.DesignationOn(t).def.defName == Utils.killDesignation)) || !Settings.isSupModeEnabled(PID)) //Valid Supervised mode or not
-                && (t.Map.designationManager.DesignationOn(t) == null || t.Map.designationManager.DesignationOn(t).def.defName != Utils.dKillDesignation) //No DontKill designation on target
-                && (PID == "" || (Settings.isAttackUntilDeathEnabled(null, PID) || (!Settings.isAttackUntilDeathEnabled(null, PID) && ((pawn == null && !t.IsBrokenDown()) || (pawn != null && !pawn.Downed)))) )
-                //&& (Settings.attackUntilDeath || (!Settings.attackUntilDeath && ((pawn == null && !t.IsBrokenDown()) || (pawn != null && !pawn.Downed))))
-                && (Settings.allowKillSelfPawns || (!Settings.allowKillSelfPawns && (t.Faction != Faction.OfPlayer) || isBuilding)) 
-                && (pawn == null || (!pawn.Dead)))
-                return true;
-            else
+            if (t == null || !t.Spawned || t.Map == null)
                 return false;
+
+            Pawn pawn = t as Pawn;
+            if (pawn != null && pawn.Dead)
+                return false;
+
+            bool isBuilding = t is Building_Turret || t is Building_Door || Settings.defaultBuildingToAttack.Contains(t.def.defName);
+            if (pawn == null && !isBuilding && !(t is Hive))
+                return false;
+
+            if (!Settings.allowKillSelfPawns && t.Faction == Faction.OfPlayer && !isBuilding)
+                return false;
+
+            Designation des = t.Map.designationManager.DesignationOn(t);
+            if (des != null && des.def == Utils.dKillDesignationDef)
+                return false;
+
+            if (Settings.isSupModeEnabled(PID) && (des == null || des.def != Utils.killDesignationDef))
+                return false;
+
+            if (PID != "" && !Settings.isAttackUntilDeathEnabled(null, PID))
+            {
+                if (pawn != null ? pawn.Downed : t.IsBrokenDown())
+                    return false;
+            }
+
+            return true;
         }
 
         /*
          * Check if the designated thing is a valid enemy with regard to the parameters
          */
-        public static bool isValidEnemyExtended(Thing t, string PID="")
+        public static bool isValidEnemyExtended(Thing t, string PID = "")
         {
-            Pawn pawn = t as Pawn;
-            bool isBuilding = t is Building;
-            if (t.Spawned && (t is Pawn || isBuilding || t is Hive)
-                && ((Settings.isSupModeEnabled(PID) && (t.Map.designationManager.DesignationOn(t) != null && t.Map.designationManager.DesignationOn(t).def.defName == Utils.killDesignation)) || !Settings.isSupModeEnabled(PID))  //Valid Supervised mode or not
-                && (t.Map.designationManager.DesignationOn(t) == null || t.Map.designationManager.DesignationOn(t).def.defName != Utils.dKillDesignation)    //No DontKill designation on target
-                && (PID == "" || (Settings.isAttackUntilDeathEnabled(null, PID) || (!Settings.isAttackUntilDeathEnabled(null, PID) && ((pawn == null && !t.IsBrokenDown()) || (pawn != null && !pawn.Downed)))))
-                && (Settings.allowKillSelfPawns || (!Settings.allowKillSelfPawns && (t.Faction != Faction.OfPlayer) || isBuilding))
-                && (pawn == null || (!pawn.Dead)))
-                return true;
-            else
+            if (t == null || !t.Spawned || t.Map == null)
                 return false;
+
+            Pawn pawn = t as Pawn;
+            if (pawn != null && pawn.Dead)
+                return false;
+
+            bool isBuilding = t is Building;
+            if (pawn == null && !isBuilding && !(t is Hive))
+                return false;
+
+            if (!Settings.allowKillSelfPawns && t.Faction == Faction.OfPlayer && !isBuilding)
+                return false;
+
+            Designation des = t.Map.designationManager.DesignationOn(t);
+            if (des != null && des.def == Utils.dKillDesignationDef)
+                return false;
+
+            if (Settings.isSupModeEnabled(PID) && (des == null || des.def != Utils.killDesignationDef))
+                return false;
+
+            if (PID != "" && !Settings.isAttackUntilDeathEnabled(null, PID))
+            {
+                if (pawn != null ? pawn.Downed : t.IsBrokenDown())
+                    return false;
+            }
+
+            return true;
         }
 
 
@@ -277,8 +307,7 @@ namespace aRandomKiwi.KFM
                 return null;
 
             Comp_Killing cpt;
-            cachedCK.TryGetValue(pawn, out cpt);
-            if (cpt == null)
+            if (!cachedCK.TryGetValue(pawn, out cpt))
             {
                 cpt = pawn.TryGetComp<Comp_Killing>();
                 cachedCK[pawn] = cpt;
@@ -362,6 +391,8 @@ namespace aRandomKiwi.KFM
         public static string groupToPointJob = "KFM_GroupToPoint";
 
         public static readonly Texture2D SettingsHeader = ContentFinder<Texture2D>.Get("UI/Settings/TexSettings", true);
+
+        public static JobDef killJobDef = DefDatabase<JobDef>.GetNamed(killJob);
 
         public static GC_KFM GCKFM;
     }

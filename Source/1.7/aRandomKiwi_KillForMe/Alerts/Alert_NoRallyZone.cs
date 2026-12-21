@@ -9,52 +9,56 @@ namespace aRandomKiwi.KFM
 {
     public class Alert_NoRallyZone : Alert
     {
+        private readonly List<GlobalTargetInfo> culprits = new List<GlobalTargetInfo>();
+        private static readonly Color alertColor = new Color(0.95294f, 0.611764f, 0.070588f, 1.0f);
+
         public Alert_NoRallyZone()
         {
-            this.defaultLabel = "KFM_AlertNoRallyZoneTitle".Translate();
-            this.defaultExplanation = "KFM_AlertNoRallyZoneDesc".Translate();
             this.defaultPriority = AlertPriority.Critical;
+        }
+
+        public override string GetLabel()
+        {
+            return "KFM_AlertNoRallyZoneTitle".Translate();
+        }
+
+        public override TaggedString GetExplanation()
+        {
+            return "KFM_AlertNoRallyZoneDesc".Translate();
         }
 
         protected override Color BGColor
         {
             get
             {
-                
                 float num = Pulser.PulseBrightness(0.5f, Pulser.PulseBrightness(0.5f, 0.6f));
-                return new Color(num, num, num) * color;
+                return new Color(num, num, num) * alertColor;
             }
         }
 
         public override AlertReport GetReport()
         {
-            bool ok = true;
-            IntVec3 pos;
-            List<GlobalTargetInfo> obj = null;
-
-            if (Settings.hideRallyPointWarning)
+            if (Settings.hideRallyPointWarning || Utils.GCKFM == null)
                 return false;
 
-            foreach(var map in Find.Maps)
+            culprits.Clear();
+            List<Map> maps = Find.Maps;
+            for (int i = 0; i < maps.Count; i++)
             {
-                pos = Utils.GCKFM.getRallyPoint(map.GetUniqueLoadID());
-                if ( pos.x < 0)
+                Map map = maps[i];
+                /*if (!map.IsPlayerHome)
+                    continue;*/
+
+                if (!Utils.GCKFM.hasRallyPoint(map.uniqueID))
                 {
-                    if(obj == null)
-                        obj = new List<GlobalTargetInfo>();
-
-                    //Add World Item
-                    obj.Add(new GlobalTargetInfo( map.Center , map));
-
-                    ok = false;
+                    culprits.Add(new GlobalTargetInfo(map.Center, map));
                 }
             }
-            if (!ok)
-                return AlertReport.CulpritsAre( obj );
-            else
-                return false;
-        }
 
-        Color color = new Color(0.95294f, 0.611764f, 0.070588f,1.0f);
+            if (culprits.Count > 0)
+                return AlertReport.CulpritsAre(culprits);
+
+            return false;
+        }
     }
 }

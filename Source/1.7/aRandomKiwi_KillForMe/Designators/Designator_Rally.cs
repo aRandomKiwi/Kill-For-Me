@@ -1,9 +1,7 @@
 ﻿using System;
-using System.Collections.Generic;
 using UnityEngine;
 using Verse;
 using RimWorld;
-
 
 namespace aRandomKiwi.KFM
 {
@@ -26,53 +24,57 @@ namespace aRandomKiwi.KFM
             base.SelectedUpdate();
             this.drawCircle(UI.MouseCell());
 
-            //If defined drawing of the current zone
-            IntVec3 cur = Utils.GCKFM.getRallyPoint(Find.CurrentMap.GetUniqueLoadID());
-            if(cur.x >= 0 )
-                this.drawCircle(cur);
+            Map map = base.Map;
+            if (map != null && Utils.GCKFM != null)
+            {
+                IntVec3 cur = Utils.GCKFM.getRallyPoint(map.GetUniqueLoadID());
+                if (cur.x >= 0)
+                {
+                    this.drawCircle(cur);
+                }
+            }
         }
 
         private void drawCircle(IntVec3 pos)
         {
             DrawUtils.DrawRadiusRingEx(pos, 6f);
-            //GenDraw.DrawCircleOutline(pos.ToVector3(), 12f,SimpleColor.Red);
         }
 
         public override AcceptanceReport CanDesignateCell(IntVec3 sq)
         {
-            if (!sq.InBounds(base.Map))
+            if (base.Map == null || !sq.InBounds(base.Map))
             {
                 return false;
             }
-
             return true;
         }
 
         public override bool DragDrawMeasurements
         {
-            get
-            {
-                return false;
-            }
+            get { return false; }
         }
 
         public override void DesignateSingleCell(IntVec3 c)
         {
             this.pos = c;
-            this.cmap = Current.Game.CurrentMap;
+            this.cmap = base.Map;
         }
 
         protected override void FinalizeDesignationSucceeded()
         {
             base.FinalizeDesignationSucceeded();
 
-            Utils.GCKFM.setRallyPoint(Find.CurrentMap.GetUniqueLoadID(), pos);
-            //We delete the cached rect
-            Utils.cachedRallyRect = new CellRect(-1,-1,0,0);
+            if (cmap != null && Utils.GCKFM != null)
+            {
+                Utils.GCKFM.setRallyPoint(cmap.GetUniqueLoadID(), pos);
+            }
+
+            // Nettoyage des deux caches de zone (standard et étendu)
+            Utils.cachedRallyRect = new CellRect(-1, -1, 0, 0);
+            Utils.cachedExtendedRallyRect = new CellRect(-1, -1, 0, 0);
         }
 
         private IntVec3 pos;
         private Map cmap;
     }
 }
-

@@ -95,7 +95,10 @@ namespace aRandomKiwi.KFM
                     }
                 }
             }
-            
+
+            justDesignated.Clear();
+
+
         }
 
 
