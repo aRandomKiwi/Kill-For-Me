@@ -21,7 +21,7 @@ namespace aRandomKiwi.KFM
         {
             if (pawn == null)
                 return null;
-            Log.Message("=====>" + pawn.LabelCap);
+
             // Verbes natifs du pion (race / tools / verbs XML)
             if (pawn.verbTracker != null)
             {
